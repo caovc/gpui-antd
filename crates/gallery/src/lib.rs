@@ -2423,7 +2423,7 @@ impl Gallery {
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(label("Segment editor plus hour/minute column popup", t))
+            .child(label("Segment editor, column popup and Now", t))
             .child(
                 row()
                     .child(AntTimePicker::new(&self.time_basic).theme(t))
