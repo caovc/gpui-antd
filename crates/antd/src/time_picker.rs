@@ -3,15 +3,14 @@
 //! - Model: `Entity<TimeFieldState>` (`time` / `set_time`). No second clock.
 //! - Trigger: one Ant frame; Kit `TimeField` sits inside with `border_0` for
 //!   segment keyboard editing (not reimplemented).
-//! - Popup: `BasePopover` column panel (hour / minute / optional second / period).
+//! - Popup: `BasePopover` columns (hour / minute / optional second / period),
+//!   a Now action, and optional labeled presets. Selected rows scroll into view.
 //! - Precision and 12h mode are **not** readable from TimeFieldState (private
 //!   editor). Mirror them with `.show_second(true)` / `.hour12(true)` on this
 //!   wrapper when the state was built that way.
 //!
 //! ## Gaps
 //! - No `clearable` — TimeField has no clear API in 0.7.3.
-//! - Selected rows scroll into view when the value changes. The column list
-//!   itself scrolls, so later minutes and seconds stay reachable.
 //! - Ranges / time-range picker not implemented.
 //! - Gallery must pass `.show_second(true)` / `.hour12(true)` to match states
 //!   configured with `TimePrecision::Second` / `HourCycle::H12`.
@@ -20,7 +19,7 @@ use std::rc::Rc;
 
 use crate::design_tokens::AntComponent;
 use crate::{AntIcon, AntIconName, AntTheme, ControlSize, InputStatus, InputVariant, color};
-use chrono::{NaiveTime, Timelike};
+use chrono::{Local, NaiveTime, Timelike};
 use gpui_kit::base::{
     Button as BaseButton, Popover as BasePopover, StyledExt as _, TestSupportExt as _,
 };
@@ -116,6 +115,16 @@ pub fn selected_period_index(time: NaiveTime) -> usize {
     if time.hour() >= 12 { 1 } else { 0 }
 }
 
+/// Clock time written by Now. Minute precision drops the seconds.
+pub fn time_from_clock(now: NaiveTime, show_second: bool) -> NaiveTime {
+    NaiveTime::from_hms_opt(
+        now.hour(),
+        now.minute(),
+        if show_second { now.second() } else { 0 },
+    )
+    .unwrap_or(now)
+}
+
 fn apply_hour(time: NaiveTime, hour_value: u32, hour12: bool) -> NaiveTime {
     let h = if hour12 {
         let pm = time.hour() >= 12;
@@ -154,6 +163,8 @@ pub struct AntTimePicker {
     show_second: bool,
     /// Mirror of TimeFieldState hour cycle when H12 was configured (not readable).
     hour12: bool,
+    show_now: bool,
+    presets: Vec<(SharedString, NaiveTime)>,
     open: Option<bool>,
     on_open_change: Option<OpenChange>,
 }
@@ -170,6 +181,8 @@ impl AntTimePicker {
             show_icon: true,
             show_second: false,
             hour12: false,
+            show_now: true,
+            presets: Vec::new(),
             open: None,
             on_open_change: None,
         }
@@ -208,6 +221,16 @@ impl AntTimePicker {
         self.hour12 = hour12;
         self
     }
+    /// Show the Now action. It writes the current local time into the field.
+    pub fn show_now(mut self, show: bool) -> Self {
+        self.show_now = show;
+        self
+    }
+    /// Labeled time written into the field when chosen. Seconds follow the preset.
+    pub fn preset(mut self, label: impl Into<SharedString>, time: NaiveTime) -> Self {
+        self.presets.push((label.into(), time));
+        self
+    }
     pub fn open(mut self, open: bool) -> Self {
         self.open = Some(open);
         self
@@ -228,8 +251,10 @@ impl RenderOnce for AntTimePicker {
         let show_icon = self.show_icon;
         let show_second = self.show_second;
         let hour12 = self.hour12;
+        let show_now = self.show_now;
+        let presets = self.presets;
         let open = self.open;
-        let on_open = self.on_open_change;
+        let on_open = self.on_open_change.clone();
         let state = self.state;
 
         // Register the hosting view as a TimeFieldState observer so column
@@ -298,6 +323,7 @@ impl RenderOnce for AntTimePicker {
 
         let popover_id = format!("ant-time-picker-{}", state.entity_id());
         let panel_state = state.clone();
+        let preset_close = on_open.clone();
 
         BasePopover::new(popover_id)
             .anchor(Anchor::TopLeft)
@@ -410,6 +436,63 @@ impl RenderOnce for AntTimePicker {
                     ));
                 }
 
+                let now_state = panel_state.clone();
+                let footer = (show_now || !presets.is_empty()).then(|| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .when(show_now, |row| {
+                            row.child(
+                                BaseButton::new(format!(
+                                    "ant-time-now-{:?}",
+                                    now_state.entity_id()
+                                ))
+                                .h(px(24.))
+                                .px(px(8.))
+                                .text_size(px(13.))
+                                .text_color(theme.primary)
+                                .child("Now")
+                                .on_click(move |_, window, cx| {
+                                    let next = time_from_clock(Local::now().time(), show_second);
+                                    now_state.update(cx, |state, cx| {
+                                        state.set_time(next, window, cx);
+                                    });
+                                }),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(4.))
+                                .children(presets.into_iter().enumerate().map(
+                                    |(index, (label, preset_time))| {
+                                        let state = panel_state.clone();
+                                        let close = preset_close.clone();
+                                        BaseButton::new(format!("ant-time-preset-{index}"))
+                                            .h(px(24.))
+                                            .px(px(8.))
+                                            .text_size(px(13.))
+                                            .text_color(theme.text)
+                                            .child(label)
+                                            .on_click(move |_, window, cx| {
+                                                state.update(cx, |model, cx| {
+                                                    model.set_time(preset_time, window, cx);
+                                                });
+                                                if let Some(callback) = &close {
+                                                    callback(false, window, cx);
+                                                }
+                                            })
+                                    },
+                                )),
+                        )
+                });
+
                 div()
                     .bg(theme.surface)
                     .border_1()
@@ -417,6 +500,7 @@ impl RenderOnce for AntTimePicker {
                     .rounded(px(theme.border_radius))
                     .shadow_lg()
                     .child(columns)
+                    .children(footer)
                     .into_any_element()
             })
             .into_any_element()
@@ -593,5 +677,15 @@ mod tests {
         assert_eq!(h12.hour(), 3);
         let h12pm = apply_hour(apply_period(t, true), 3, true); // 3 PM
         assert_eq!(h12pm.hour(), 15);
+    }
+
+    #[test]
+    fn now_drops_seconds_unless_the_panel_shows_them() {
+        let now = NaiveTime::from_hms_opt(9, 8, 7).unwrap();
+        assert_eq!(
+            time_from_clock(now, false),
+            NaiveTime::from_hms_opt(9, 8, 0).unwrap()
+        );
+        assert_eq!(time_from_clock(now, true), now);
     }
 }
