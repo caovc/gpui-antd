@@ -2315,7 +2315,7 @@ impl Gallery {
             .flex_col()
             .gap(px(20.))
             .child(label(
-                "Pointer/touch drag · Tab then arrows, Home/End, PageUp/PageDown",
+                "Pointer/touch drag · Tab then arrows. Range thumbs are separate stops and cannot cross.",
                 t,
             ))
             .child(

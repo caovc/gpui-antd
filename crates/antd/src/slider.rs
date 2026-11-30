@@ -14,7 +14,9 @@
 //! Base Slider has no `reverse` API; reverse is applied only to fill geometry
 //! for single-value sliders. Marks are painted from caller value/label pairs.
 //! A drag-value tooltip is omitted (no base hook). Keyboard handling and
-//! SliderEvent::Change/Release stay.
+//! SliderEvent::Change stay. A range slider gives each thumb its own tab stop;
+//! arrow keys move the focused thumb and stop at the other thumb, matching
+//! pointer drag.
 
 use crate::design_tokens::AntComponent;
 use crate::{AntTheme, color};
@@ -28,6 +30,35 @@ use gpui_kit::{
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, px, relative,
 };
+
+/// Move one end of a range without crossing the other thumb.
+///
+/// `move_end` selects the upper thumb. Its floor is the lower thumb, and the
+/// lower thumb's ceiling is the upper thumb.
+pub fn slider_range_key(
+    start: f32,
+    end: f32,
+    move_end: bool,
+    min: f32,
+    max: f32,
+    step: f32,
+    key: &str,
+) -> Option<(f32, f32)> {
+    if !start.is_finite() || !end.is_finite() || end < start {
+        return None;
+    }
+    let (floor, ceiling, current) = if move_end {
+        (start, max, end)
+    } else {
+        (min, end, start)
+    };
+    let next = slider_key_value(current, floor, ceiling, step, key)?;
+    if move_end {
+        Some((start, next))
+    } else {
+        Some((next, end))
+    }
+}
 
 /// Clamp a keyboard increment to an integer or decimal SliderState step.
 /// Reject invalid intervals instead of propagating NaN into layout or value.
@@ -184,7 +215,22 @@ impl RenderOnce for AntSlider {
         };
         let id = format!("ant-slider-{:?}", state.entity_id());
         let focus: FocusHandle = window
-            .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .use_keyed_state(id.clone(), cx, {
+                let tab = !is_range;
+                move |_, cx| cx.focus_handle().tab_stop(tab)
+            })
+            .read(cx)
+            .clone();
+        let start_focus: FocusHandle = window
+            .use_keyed_state(format!("{id}-start"), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        let end_focus: FocusHandle = window
+            .use_keyed_state(format!("{id}-end"), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
             .read(cx)
             .clone();
         let key_state = state.clone();
@@ -224,26 +270,82 @@ impl RenderOnce for AntSlider {
         };
 
         // 14px circular thumb centered on the 4px rail ((14-4)/2 = 5).
-        let thumb = |position: gpui_kit::DefiniteLength, start: bool| {
-            SliderThumb::new(&state)
-                .axis(axis)
-                .start(start)
-                .disabled(disabled)
-                .absolute()
-                .when(axis.is_horizontal(), |this| {
-                    this.top(px(-5.)).left(position).ml(px(-7.))
-                })
-                .when(axis.is_vertical(), |this| {
-                    this.bottom(position).left(px(-5.)).mb(px(-7.))
-                })
-                .flex_shrink_0()
-                .size(px(14.))
-                .rounded_full()
-                .bg(thumb_fill)
-                .border_2()
-                .border_color(thumb_border)
-                .when(!disabled, |this| this.cursor_pointer())
-        };
+        let range_start = value.start();
+        let range_end = value.end();
+        let step = state.read(cx).step_value();
+        let thumb =
+            |position: gpui_kit::DefiniteLength, start: bool, focus: Option<FocusHandle>| {
+                let thumb_value = if start { range_start } else { range_end };
+                let thumb_min = if start { min } else { range_start };
+                let thumb_max = if start { range_end } else { max };
+                SliderThumb::new(&state)
+                    .axis(axis)
+                    .start(start)
+                    .disabled(disabled)
+                    .absolute()
+                    .when(axis.is_horizontal(), |this| {
+                        this.top(px(-5.)).left(position).ml(px(-7.))
+                    })
+                    .when(axis.is_vertical(), |this| {
+                        this.bottom(position).left(px(-5.)).mb(px(-7.))
+                    })
+                    .flex_shrink_0()
+                    .size(px(14.))
+                    .rounded_full()
+                    .bg(thumb_fill)
+                    .border_2()
+                    .border_color(thumb_border)
+                    .when(!disabled, |this| this.cursor_pointer())
+                    .when_some(focus, |this, focus| {
+                        let key_state = state.clone();
+                        let key_focus = focus.clone();
+                        this.role(Role::Slider)
+                            .track_focus(&focus)
+                            .aria_numeric_value(f64::from(thumb_value))
+                            .aria_min_numeric_value(f64::from(thumb_min))
+                            .aria_max_numeric_value(f64::from(thumb_max))
+                            .aria_numeric_value_step(f64::from(step))
+                            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                                if disabled
+                                    || !key_focus.is_focused(window)
+                                    || event.keystroke.modifiers.modified()
+                                    || event.keystroke.is_ime_in_progress()
+                                {
+                                    return;
+                                }
+                                let SliderValue::Range(current_start, current_end) =
+                                    key_state.read(cx).value()
+                                else {
+                                    return;
+                                };
+                                let next = {
+                                    let model = key_state.read(cx);
+                                    slider_range_key(
+                                        current_start,
+                                        current_end,
+                                        !start,
+                                        model.min_value(),
+                                        model.max_value(),
+                                        model.step_value(),
+                                        event.keystroke.key.as_str(),
+                                    )
+                                };
+                                if let Some((next_start, next_end)) = next {
+                                    if (next_start - current_start).abs() > f32::EPSILON
+                                        || (next_end - current_end).abs() > f32::EPSILON
+                                    {
+                                        let next_value = SliderValue::Range(next_start, next_end);
+                                        key_state.update(cx, |model, cx| {
+                                            model.set_value(next_value, window, cx);
+                                            cx.emit(SliderEvent::Change(next_value));
+                                        });
+                                    }
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                }
+                            })
+                    })
+            };
 
         let slider = BaseSlider::new(&state)
             .axis(axis)
@@ -285,9 +387,17 @@ impl RenderOnce for AntSlider {
                                     .rounded_full(),
                             )
                             .when(is_range, |this| {
-                                this.child(thumb(relative(percentage.start), true))
+                                this.child(thumb(
+                                    relative(percentage.start),
+                                    true,
+                                    Some(start_focus.clone()),
+                                ))
                             })
-                            .child(thumb(relative(percentage.end), false)),
+                            .child(thumb(
+                                relative(percentage.end),
+                                false,
+                                is_range.then(|| end_focus.clone()),
+                            )),
                     ),
             );
 
@@ -328,8 +438,10 @@ impl RenderOnce for AntSlider {
 
         div()
             .id(id)
-            .role(Role::Slider)
-            .track_focus(&focus)
+            .when(!is_range, |this| {
+                this.role(Role::Slider).track_focus(&focus)
+            })
+            .when(is_range, |this| this.role(Role::Group))
             .on_key_down(handle_key)
             .when(!disabled, |this| this.cursor_pointer())
             .when(vertical, |this| this.flex().items_center().gap(px(12.)))
@@ -375,6 +487,41 @@ mod tests {
         assert_eq!(slider_key_value(f32::NAN, 0., 10., 1., "up"), None);
         assert_eq!(slider_key_value(5., 10., 0., 1., "up"), None);
         assert_eq!(slider_key_value(5., 0., 10., 1., "space"), None);
+    }
+    #[test]
+    fn range_keyboard_moves_one_thumb_and_stops_at_the_other() {
+        assert_eq!(
+            slider_range_key(20., 80., false, 0., 100., 5., "right"),
+            Some((25., 80.))
+        );
+        assert_eq!(
+            slider_range_key(20., 80., true, 0., 100., 5., "left"),
+            Some((20., 75.))
+        );
+        assert_eq!(
+            slider_range_key(20., 80., false, 0., 100., 5., "end"),
+            Some((80., 80.))
+        );
+        assert_eq!(
+            slider_range_key(20., 80., true, 0., 100., 5., "home"),
+            Some((20., 20.))
+        );
+        assert_eq!(
+            slider_range_key(20., 80., true, 0., 100., 5., "end"),
+            Some((20., 100.))
+        );
+        assert_eq!(
+            slider_range_key(20., 80., false, 0., 100., 5., "pageup"),
+            Some((70., 80.))
+        );
+        assert_eq!(
+            slider_range_key(80., 20., false, 0., 100., 5., "right"),
+            None
+        );
+        assert_eq!(
+            slider_range_key(20., 80., false, 0., 100., 5., "space"),
+            None
+        );
     }
     #[test]
     fn slider_marks_clamp_to_the_track() {

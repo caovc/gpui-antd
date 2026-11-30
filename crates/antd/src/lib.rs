@@ -75,7 +75,7 @@ pub use navigation_extra::{AntPagination, AntStep, AntSteps, PageSlot, StepStatu
 pub use auto_complete::{AntAutoComplete, autocomplete_matches, next_autocomplete_index};
 pub use input_number::AntInputNumber;
 pub use segmented::{AntSegmented, AntSegmentedOption, next_segmented_index};
-pub use slider::{AntSlider, slider_key_value, slider_mark_ratio};
+pub use slider::{AntSlider, slider_key_value, slider_mark_ratio, slider_range_key};
 pub use time_picker::AntTimePicker;
 
 pub mod calendar;

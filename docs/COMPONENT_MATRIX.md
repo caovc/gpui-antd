@@ -46,7 +46,7 @@ Ant Design-equivalent implementation still requires multiple release cycles.
 | Component | Implemented foundation | Remaining Ant Design parity work |
 | --- | --- | --- |
 | InputNumber | Persistent GPUI Kit numeric state, stacked stepper buttons, placeholder synchronization, 0..100 bounds and decimal steps, status/size/disabled tokens | Precision/formats beyond Kit, exact Ant Design stepper placement, dedicated formatter/parser facade |
-| Slider | Native Kit pointer/touch drag, value/range state, vertical/reverse, themed track, focusable single-value keyboard controls, caller-supplied track marks | Range keyboard thumbs, drag tooltip, custom handle formatting |
+| Slider | Native Kit pointer/touch drag, value/range state, vertical/reverse, themed track, keyboard on the single value and on each range thumb, caller-supplied track marks | Drag tooltip, custom handle formatting |
 | Segmented | Controlled selection, disabled options, official icon slots, Arrow/Home/End roving focus, block and size | Animated selection indicator and more exact Ant CSS geometry |
 | TimePicker | Persistent native segmented editor, scrollable hour/minute/second and AM/PM columns, Now, labeled presets, keyboard edit, status/disabled | Clear/null (Kit has no clear API), range selection, localization |
 | AutoComplete | InputState free-form text, Base Popup suggestions, parent-controlled open/active/value, outside click, Tab and focus-loss close requests, clamped corner placement | Automatic corner flipping, full screen-reader relationships, virtualization |
@@ -112,8 +112,7 @@ placement/arrow variants and keyboard-focus tooltip activation remain open.
 
 ## Next batches (dependency order)
 
-1. **Data-entry parity:** Slider
-   range keyboard, InputNumber formatter/parser. Cascader, ColorPicker,
+1. **Data-entry parity:** InputNumber formatter/parser. Cascader, ColorPicker,
    Mentions and TreeSelect open through base Popover; search, Transfer search
    and the Upload file dialog are still open.
 2. **Enterprise data display:** Table/Tree virtualization and ARIA.
